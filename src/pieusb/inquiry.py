@@ -35,6 +35,9 @@ DEVICE_CAPABILITIES = {
                          offset_mm_per_step=-0.0985),
     0x002f: Capabilities(film_transport=True),   # DigitDia 4000
     0x003a: Capabilities(film_transport=True),   # DigitDia 6000
+    # ProScan 7200, firmware 1.08: byte 10 = 0x20 starts the frame 400 units
+    # (2.8 mm) earlier; measured 408 +- 6 at 600 dpi on a negative strip.
+    0x0036: Capabilities(early_origin=400),
 }
 
 # The motors each model physically has, as Capabilities field names, whether or

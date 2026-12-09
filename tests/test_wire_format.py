@@ -21,6 +21,7 @@ Three kinds of test:
    absent.
 '''
 
+import dataclasses
 import logging
 import struct
 import sys
@@ -46,7 +47,7 @@ from support import (
 )
 
 from pieusb import option, transport
-from pieusb.exceptions import EndOfStrip
+from pieusb.exceptions import EndOfStrip, ParamError
 from pieusb.inquiry import capabilities_for
 from pieusb.option import generate_options, set_options
 from pieusb.postprocess import line_sharpness
@@ -1316,3 +1317,49 @@ class ProScan4000ExposureMatrix(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
+
+
+class EarlyOrigin(unittest.TestCase):
+    """MODE SELECT byte 10 bit 5 on a ProScan 7200: the frame starts 400 units
+    earlier and may end 400 units later, i.e. where a full-height scan ends."""
+
+    PROSCAN_7200 = dataclasses.replace(PROSCAN_10T, max_scan_h=3444)
+
+    def options(self, model=0x0036, **values):
+        options = generate_options(self.PROSCAN_7200, capabilities_for(model))
+        for name, value in values.items():
+            options[name].value = value
+        return options
+
+    def mode_select(self, options):
+        device = FakeDevice()
+        set_options(device, options)
+        return device.one(transport.SCSI_MODE_SELECT)['out']
+
+    def test_the_option_exists_only_where_the_model_has_an_early_origin(self):
+        names = lambda o: [p.opt.name for p in o.table]
+        self.assertIn('extended_area', names(self.options()))
+        self.assertNotIn('extended_area', names(self.options(model=0x0047)))
+
+    def test_it_is_off_by_default_and_leaves_byte_10_clear(self):
+        options = self.options()
+        self.assertFalse(options.extended_area)
+        self.assertEqual(options.bed_height, 3444)
+        self.assertEqual(self.mode_select(options)[10], 0x00)
+
+    def test_on_it_sets_byte_10_bit_5(self):
+        self.assertEqual(self.mode_select(self.options(extended_area=True))[10],
+                         option.MODE_EARLY_ORIGIN)
+
+    def test_on_the_bed_grows_by_the_early_origin(self):
+        options = self.options(extended_area=True, br_y=3844)
+        self.assertEqual(options.bed_height, 3844)
+        options.validate()
+
+    def test_off_a_frame_past_the_reported_bed_is_still_refused(self):
+        with self.assertRaises(ParamError):
+            self.options(br_y=3844).validate()
+
+    def test_on_a_frame_past_the_grown_bed_is_refused(self):
+        with self.assertRaises(ParamError):
+            self.options(extended_area=True, br_y=3845).validate()

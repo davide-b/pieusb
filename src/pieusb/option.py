@@ -62,6 +62,10 @@ SUPPORTED_COLOR_DEPTHS = (8, 16)
 
 # MODE SELECT byte 10 on the vendor's autofocus pass, and 0 on every other pass.
 MODE_AUTOFOCUS = 0x08
+# MODE SELECT byte 10 bit 5: the firmware's alternative frame origin, which
+# starts the frame Capabilities.early_origin units earlier along Y. The vendor
+# driver (CyberView X) sends it on its preview scan for the ProScan 7200.
+MODE_EARLY_ORIGIN = 0x20
 
 # 'colorDepth' bitmask, pieusb_specific.h:64-70
 COLOR_DEPTHS = {1: 0x01, 4: 0x02, 8: 0x04, 10: 0x08, 12: 0x10, 16: 0x20}
@@ -210,6 +214,18 @@ class OptionsTable:
         except StopIteration:
             raise KeyError(f"No parameter named {key} exists")
 
+    @property
+    def extended_area(self) -> bool:
+        '''Whether the frame starts at the alternative, earlier origin.'''
+        return any(p.opt.name == 'extended_area' and p.value for p in self.table)
+
+    @property
+    def bed_height(self) -> int:
+        '''The Y extent the frame may use: INQUIRY's max_scan_h, plus
+        Capabilities.early_origin with 'extended_area' on.'''
+        return self.inq.max_scan_h + (self.capabilities.early_origin
+                                      if self.extended_area else 0)
+
     def validate(self) -> None:
         '''Validate the table as a whole, before anything reaches the device.
 
@@ -247,10 +263,10 @@ class OptionsTable:
                 f"Requested X range [{tl_x}, {br_x}] exceeds the scanner's reported bed "
                 f"[0, {self.inq.max_scan_w}] -- check that the X/Y axes are not swapped"
             )
-        if tl_y < 0 or br_y > self.inq.max_scan_h:
+        if tl_y < 0 or br_y > self.bed_height:
             raise ParamError(
                 f"Requested Y range [{tl_y}, {br_y}] exceeds the scanner's reported bed "
-                f"[0, {self.inq.max_scan_h}] -- check that the X/Y axes are not swapped"
+                f"[0, {self.bed_height}] -- check that the X/Y axes are not swapped"
             )
 
         mode = self['mode'].value
@@ -456,9 +472,26 @@ def generate_options(inq: InquiryResponse,
         name='br_y',
         type=int,
         unit=Unit.PIXEL,
-        validate=lambda v: v <= inq.max_scan_h,
+        # The exact bound depends on 'extended_area'; OptionsTable.validate()
+        # checks it against bed_height.
+        validate=lambda v: v <= inq.max_scan_h + capabilities.early_origin,
         default=inq.max_scan_h
     )))
+
+    # Start the frame earlier along Y, on models whose firmware has an
+    # alternative origin (Capabilities.early_origin). Y = 0 then lies
+    # early_origin units before the usual Y = 0 and the bed grows by the same
+    # amount: br_y = bed_height covers the usual area plus the strip before it,
+    # ending where a full-height scan ends. Changing it makes the scanner run
+    # its shading analysis again (it compares MODE SELECT with the last one).
+    if capabilities.early_origin:
+        out.append(Parameter(Option(
+            name='extended_area',
+            type=bool,
+            unit=Unit.NONE,
+            validate=lambda v: type(v) is bool,
+            default=False
+        )))
 
     # --- Device exposure fields (advanced) -----------------------------------
     #
@@ -775,6 +808,8 @@ def set_options(dev: UASDevice, options: OptionsTable, *,
     payload[9] = quality
     if autofocus:
         payload[10] = MODE_AUTOFOCUS
+    if options.extended_area:
+        payload[10] |= MODE_EARLY_ORIGIN
     payload[12] = 0x00 # halftonePattern; the C backend only ever sends 0
     payload[13] = LINE_THRESHOLD
     payload[14] = 0x10 # Unexplained; sent unconditionally by the C backend
