@@ -52,6 +52,11 @@ class Capabilities:
     # measured on a filmstrip; None where unmeasured. Scanner.shift_image()
     # converts with it.
     offset_mm_per_step: float | None = None
+    # How far MODE SELECT byte 10 bit 5 (MODE_EARLY_ORIGIN) moves the frame
+    # origin back along Y, in native-resolution units; 0 where unknown. With
+    # it, the bed the frame is checked against grows by the same amount, so
+    # the scan can start earlier and still end where a full-height scan ends.
+    early_origin: int = 0
 
 @dataclass(frozen=True)
 class InquiryResponse:

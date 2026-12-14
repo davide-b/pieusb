@@ -220,8 +220,8 @@ def set_frame(scanner: Scanner, x0: int, y0: int, x1: int, y1: int) -> None:
     here moves the carriage, so report the actual limit.
     '''
     inq = scanner.params.inq
-    for name, value, limit in (('tl_x', x0, inq.max_scan_w), ('tl_y', y0, inq.max_scan_h),
-                               ('br_x', x1, inq.max_scan_w), ('br_y', y1, inq.max_scan_h)):
+    for name, value, limit in (('tl_x', x0, inq.max_scan_w), ('tl_y', y0, scanner.params.bed_height),
+                               ('br_x', x1, inq.max_scan_w), ('br_y', y1, scanner.params.bed_height)):
         try:
             setattr(scanner, name, value)
         except ValueError:
